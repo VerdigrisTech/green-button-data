@@ -4,6 +4,20 @@ orbs:
   ruby: circleci/ruby@1.7.1
   codecov: codecov/codecov@3.2.2
 
+commands:
+  checkout-https:
+    steps:
+      - run:
+          name: Check out the code over HTTPS
+          command: |
+            # The repository is public, so this needs no SSH key.
+            set -euo pipefail
+            git init --quiet .
+            git remote add origin https://github.com/VerdigrisTech/green-button-data.git
+            GIT_TERMINAL_PROMPT=0 git fetch --quiet --depth 1 origin "$CIRCLE_SHA1"
+            git checkout --quiet --detach FETCH_HEAD
+            [ "$(git rev-parse HEAD)" = "$CIRCLE_SHA1" ]
+
 jobs:
   test:
     parameters:
@@ -13,7 +27,7 @@ jobs:
       - image: cimg/ruby:<< parameters.ruby-version >>
     working_directory: ~/green-button-data
     steps:
-      - checkout
+      - checkout-https
       - ruby/install-deps
       - ruby/rspec-test
       - codecov/upload
@@ -23,7 +37,7 @@ jobs:
       - image: cimg/ruby:2.7
     working_directory: ~/green-button-data
     steps:
-      - checkout
+      - checkout-https
       - run:
           name: Build gem
           command: gem build green-button-data.gemspec
@@ -40,14 +54,44 @@ jobs:
       - attach_workspace:
           at: .
       - run:
+          name: Check that the gem matches the tag
+          command: |
+            set -euo pipefail
+            expected="green-button-data-${CIRCLE_TAG#v}"
+            built="$(ruby -rrubygems/package -e 'puts Gem::Package.new(ARGV.fetch(0)).spec.full_name' "$expected.gem")"
+            echo "Tag: $CIRCLE_TAG, built gem: $built"
+            [ "$built" = "$expected" ]
+      - run:
           name: Login to RubyGems.org
           command: |
-            mkdir ~/.gem; \
-            curl -u ${RUBYGEMS_USER}:${RUBYGEMS_PASS} https://rubygems.org/api/v1/api_key.yaml > ~/.gem/credentials; \
+            # Creates a key that can only push this gem and ends after 10 minutes.
+            # RubyGems.org has no API call to delete it from the account.
+            set -euo pipefail
+            [ -n "$RUBYGEMS_USER" ]
+            [ -n "$RUBYGEMS_PASS" ]
+            umask 077
+            key="$(printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$RUBYGEMS_USER" "$RUBYGEMS_PASS" | base64 | tr -d '\n')" |
+              curl -q --fail --silent --show-error --proto '=https' --max-time 60 -H @- \
+                --data-urlencode "name=circleci-$CIRCLE_TAG-$CIRCLE_BUILD_NUM" \
+                --data-urlencode "push_rubygem=true" \
+                --data-urlencode "rubygem_name=green-button-data" \
+                --data-urlencode "expires_at=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
+                https://rubygems.org/api/v1/api_key)"
+            if ! [[ "$key" =~ ^rubygems_[0-9a-f]+$ ]]; then
+              echo "RubyGems.org did not return a key."
+              exit 1
+            fi
+            mkdir -p ~/.gem
+            rm -f ~/.gem/credentials
+            printf -- '---\n:rubygems_api_key: %s\n' "$key" > ~/.gem/credentials
             chmod 0600 ~/.gem/credentials
       - run:
           name: Publish to RubyGems.org
-          command: gem push green-button-data-${CIRCLE_TAG:1}.gem
+          command: env -u GEM_HOST_API_KEY gem push --host https://rubygems.org "green-button-data-${CIRCLE_TAG#v}.gem" < /dev/null
+      - run:
+          name: Remove the key from the runner
+          command: rm -f ~/.gem/credentials
+          when: always
 
 workflows:
   version: 2
