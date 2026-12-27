@@ -4,6 +4,26 @@ orbs:
   ruby: circleci/ruby@1.7.1
   codecov: codecov/codecov@3.2.2
 
+parameters:
+  # Set only by hand to release from the branch release-<version>, without a tag.
+  publish_version:
+    type: string
+    default: ""
+
+commands:
+  checkout-https:
+    steps:
+      - run:
+          name: Check out the code over HTTPS
+          command: |
+            # The repository is public, so this needs no SSH key.
+            set -euo pipefail
+            git init --quiet .
+            git remote add origin https://github.com/VerdigrisTech/green-button-data.git
+            GIT_TERMINAL_PROMPT=0 git fetch --quiet --depth 1 origin "$CIRCLE_SHA1"
+            git checkout --quiet --detach FETCH_HEAD
+            [ "$(git rev-parse HEAD)" = "$CIRCLE_SHA1" ]
+
 jobs:
   test:
     parameters:
@@ -13,7 +33,7 @@ jobs:
       - image: cimg/ruby:<< parameters.ruby-version >>
     working_directory: ~/green-button-data
     steps:
-      - checkout
+      - checkout-https
       - ruby/install-deps
       - ruby/rspec-test
       - codecov/upload
@@ -23,7 +43,7 @@ jobs:
       - image: cimg/ruby:2.7
     working_directory: ~/green-button-data
     steps:
-      - checkout
+      - checkout-https
       - run:
           name: Build gem
           command: gem build green-button-data.gemspec
@@ -36,17 +56,32 @@ jobs:
     docker:
       - image: cimg/ruby:2.7
     working_directory: ~/green-button-data
+    environment:
+      PUBLISH_VERSION: << pipeline.parameters.publish_version >>
     steps:
       - attach_workspace:
           at: .
       - run:
-          name: Check that the gem matches the tag
+          name: Check that the gem matches the release
           command: |
-            set -euo pipefail
-            expected="green-button-data-${CIRCLE_TAG#v}"
+            set -eo pipefail
+            if [ -n "$CIRCLE_TAG" ]; then
+              version="${CIRCLE_TAG#v}"
+            else
+              version="$PUBLISH_VERSION"
+              echo "Branch: $CIRCLE_BRANCH, requested version: $version"
+              [ "$CIRCLE_BRANCH" = "release-$version" ]
+            fi
+            [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+            expected="green-button-data-$version"
             built="$(ruby -rrubygems/package -e 'puts Gem::Package.new(ARGV.fetch(0)).spec.full_name' "$expected.gem")"
-            echo "Tag: $CIRCLE_TAG, built gem: $built"
+            unpacked="$(mktemp -d)"
+            gem unpack "$expected.gem" --target "$unpacked"
+            version_file="$(ruby -r "$unpacked/$expected/lib/green-button-data/version.rb" -e 'puts GreenButtonData::VERSION')"
+            echo "Release: $version, built gem: $built, version file: $version_file"
             [ "$built" = "$expected" ]
+            [ "$version_file" = "$version" ]
+            echo "export RELEASE_VERSION=$version" >> "$BASH_ENV"
       - run:
           name: Login to RubyGems.org
           command: |
@@ -58,7 +93,7 @@ jobs:
             umask 077
             key="$(printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$RUBYGEMS_USER" "$RUBYGEMS_PASS" | base64 | tr -d '\n')" |
               curl -q --fail --silent --show-error --proto '=https' --max-time 60 -H @- \
-                --data-urlencode "name=circleci-$CIRCLE_TAG-$CIRCLE_BUILD_NUM" \
+                --data-urlencode "name=circleci-v$RELEASE_VERSION-$CIRCLE_BUILD_NUM" \
                 --data-urlencode "push_rubygem=true" \
                 --data-urlencode "rubygem_name=green-button-data" \
                 --data-urlencode "expires_at=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
@@ -73,7 +108,7 @@ jobs:
             chmod 0600 ~/.gem/credentials
       - run:
           name: Publish to RubyGems.org
-          command: env -u GEM_HOST_API_KEY gem push --host https://rubygems.org "green-button-data-${CIRCLE_TAG#v}.gem" < /dev/null
+          command: env -u GEM_HOST_API_KEY gem push --host https://rubygems.org "green-button-data-$RELEASE_VERSION.gem" < /dev/null
       - run:
           name: Remove the key from the runner
           command: rm -f ~/.gem/credentials
@@ -108,3 +143,11 @@ workflows:
               ignore: /.*/
             tags:
               only: /v\d+(\.\d+){0,2}/
+  release-from-branch:
+    when: << pipeline.parameters.publish_version >>
+    jobs:
+      - build
+      - publish:
+          context: ruby gem
+          requires:
+            - build
