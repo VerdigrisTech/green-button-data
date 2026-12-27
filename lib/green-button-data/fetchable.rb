@@ -89,10 +89,9 @@ module GreenButtonData
         connection_options[:ssl] = options[:ssl] if options[:ssl]
 
         conn = Faraday.new connection_options do |connection|
-          connection.response :logger
           connection.adapter Faraday.default_adapter
         end
-        conn.authorization :Bearer, options[:token] if options[:token]
+        credentials = set_bearer_token conn, options[:token] if options[:token]
 
         response = conn.get do |req|
           req.url url
@@ -104,7 +103,8 @@ module GreenButtonData
         elsif response.status == 401
           raise "Unauthorized API call; check authorization token and try again"
         elsif response.status == 500
-          raise "500 Server Error:\n#{response.body}"
+          body = filter_credentials response.body, credentials
+          raise "500 Server Error:\n#{body}"
         else
           raise "Status: #{response.status}"
         end
@@ -135,6 +135,33 @@ module GreenButtonData
       end
 
       private
+
+      # Sets the Authorization header and returns the credentials in it. Faraday
+      # and Net::HTTP include the token in their messages for the errors that
+      # are raised here.
+      def set_bearer_token(conn, token)
+        case token
+        when String, Symbol, Hash, Proc
+          conn.authorization :Bearer, token
+        else
+          raise ArgumentError.new "Request token must be a string"
+        end
+
+        header = conn.headers['Authorization'].strip
+        if header =~ /[\r\n]/
+          raise ArgumentError.new "Request token cannot include CR/LF"
+        end
+
+        header.sub(/\ABearer */, '')
+      end
+
+      # Some servers repeat the request headers in their error pages
+      def filter_credentials(text, credentials)
+        return text if text.nil? || credentials.to_s.empty?
+
+        # Compare bytes, because the two encodings can be incompatible
+        text.b.gsub(credentials.b, '[FILTERED]').force_encoding text.encoding
+      end
 
       def class_name
         self.name.split('::').last
