@@ -20,6 +20,17 @@ describe GreenButtonData::Parser::SafeParsing do
   let(:external_dtd) { %(<!ENTITY external "#{marker}">) }
   let(:server) { LocalHTTPServer.new responses }
 
+  # Other sax-machine handlers can be selected for the suite with HANDLER.
+  around :each, :nokogiri do |example|
+    selected = SAXMachine.handler
+    begin
+      SAXMachine.handler = :nokogiri
+      example.run
+    ensure
+      SAXMachine.handler = selected
+    end
+  end
+
   after do
     server.stop
     marker_file.close!
@@ -59,7 +70,7 @@ describe GreenButtonData::Parser::SafeParsing do
       it_behaves_like "a feed without external content"
     end
 
-    context "local file, UTF-16 input" do
+    context "local file, UTF-16 input", :nokogiri do
       let :feed do
         xml = file_entity_xml.sub("UTF-8", "UTF-16").encode("UTF-16")
         GreenButtonData::Feed.parse xml
@@ -132,7 +143,7 @@ describe GreenButtonData::Parser::SafeParsing do
       end
     end
 
-    it "should be turned off in the Nokogiri parser" do
+    it "should be turned off in the Nokogiri parser", :nokogiri do
       expect_any_instance_of(Nokogiri::XML::SAX::ParserContext).
         to receive(:replace_entities=).with(false).and_call_original
 
