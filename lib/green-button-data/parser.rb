@@ -26,3 +26,6 @@ require 'green-button-data/parser/feed'
 
 module GreenButtonData::Parser
 end
+
+# Load last: this file adds safe parsing to every parser class defined above
+require 'green-button-data/parser/safe_parsing'
