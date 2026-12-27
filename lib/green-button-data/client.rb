@@ -257,9 +257,12 @@ module GreenButtonData
     def get_resource(url, id = nil, klazz = nil, options = {})
       klazz ||= Entry.class_from_name Entry.class_name_from_url url
 
-      # Merge request options
+      # Merge request options into a copy. The caller can use the same Hash for
+      # another client, which must not receive the credentials of this one.
+      options = options.dup
       options[:token] ||= token if token
       options[:ssl] ||= ssl if ssl
+      options[:trusted_origins] ||= @configuration.trusted_origins
 
       if id
         klazz.find url, options
@@ -269,12 +272,13 @@ module GreenButtonData
     end
 
     def sanitize_options(options)
-      options.delete(:interval_block_id) if options.has_key? :interval_block_id
-      options.delete(:meter_reading_id) if options.has_key? :meter_reading_id
-      options.delete(:subscription_id) if options.has_key? :subscription_id
-      options.delete(:usage_point_id) if options.has_key? :usage_point_id
-      options.delete(:usage_summary_id) if options.has_key? :usage_summary_id
-      options.delete(:bulk_file_id) if options.has_key? :bulk_file_id
+      options = options.dup
+
+      [
+        :interval_block_id, :meter_reading_id, :subscription_id,
+        :usage_point_id, :usage_summary_id, :bulk_file_id
+      ].each { |key| options.delete key }
+
       options
     end
   end

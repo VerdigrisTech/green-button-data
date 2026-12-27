@@ -1,0 +1,181 @@
+require "spec_helper"
+require "timeout"
+
+describe "requests for different customers" do
+  let(:model) { GreenButtonData::UsagePoint }
+  let(:url_a) { "https://a.example.com/UsagePoint/" }
+  let(:url_b) { "https://b.example.com/UsagePoint/" }
+
+  def feed(url, id)
+    %(<feed xmlns="http://www.w3.org/2005/Atom"><entry>) +
+      %(<link rel="self" href="#{url}#{id}"/><content>) +
+      %(<UsagePoint xmlns="http://naesb.org/espi"/></content></entry></feed>)
+  end
+
+  def client(url, token, ssl = nil)
+    config = { base_url: url.sub("UsagePoint/", ""), usage_point_path: "UsagePoint/",
+               subscription_path: "Subscription/" }
+
+    GreenButtonData.connect(config) do |client|
+      client.token = token
+      client.ssl = ssl
+    end
+  end
+
+  before do
+    stub_request(:get, /a\.example\.com/).
+      to_return status: 200, body: feed(url_a, 1)
+    stub_request(:get, /b\.example\.com/).
+      to_return status: 200, body: feed(url_b, 2)
+  end
+
+  describe "clients that share an options Hash" do
+    it "send only their own token" do
+      options = {}
+      client(url_a, "token-a").usage_point options
+      client(url_b, "token-b").usage_point options
+
+      expect(a_request(:get, url_b).
+        with(headers: { "Authorization" => "Bearer token-b" })).
+        to have_been_made.once
+    end
+
+    it "do not change the Hash" do
+      options = { subscription_id: 5, usage_point_id: 1 }.freeze
+      client(url_a, "token-a", verify: true).usage_point options
+      client(url_a, "token-a", verify: true).usage_point options
+
+      expect(options).to eq subscription_id: 5, usage_point_id: 1
+      expect(a_request(:get, "https://a.example.com/Subscription/5/UsagePoint/1/")).
+        to have_been_made.twice
+    end
+
+    it "do not change the Hash for application information" do
+      options = {}
+      application = client url_a, "token-a", verify: true
+      application.configuration.application_information_path = "ApplicationInformation/"
+      application.application_information options
+
+      expect(options).to be_empty
+    end
+  end
+
+  describe "the last request of a resource class" do
+    it "does not return the feed of the previous request" do
+      model.all url_a, token: "token-a"
+      expect(model.records.first.id).to eq "1"
+      model.all url_b, token: "token-b"
+
+      expect(model.records.first.id).to eq "2"
+      expect(model.feed.entries.first.self).to eq "#{url_b}2"
+    end
+
+    it "does not return the previous feed after a request that failed" do
+      model.all url_a, token: "token-a"
+      model.records
+      stub_request(:get, url_b).to_return status: 401
+      expect { model.all url_b, token: "token-b" }.to raise_error(/Unauthorized/)
+
+      expect { model.records }.to raise_error(/Unauthorized/)
+    end
+
+    it "does not use a Hash that the caller changed later" do
+      options = { token: "token-a" }
+      model.all url_a, options
+      options[:token] = "token-b"
+      model.records
+
+      expect(a_request(:get, url_a).
+        with(headers: { "Authorization" => "Bearer token-b" })).
+        not_to have_been_made
+    end
+
+    it "is separate for each thread" do
+      model.all url_a, token: "token-a"
+      Thread.new { model.all url_b, token: "token-b" }.join
+
+      expect(model.url).to eq url_a
+      expect(model.options[:token]).to eq "token-a"
+      expect(model.records.first.id).to eq "1"
+    end
+
+    it "is separate for each fiber" do
+      records = nil
+      fiber = Fiber.new do
+        model.all url_a, token: "token-a"
+        Fiber.yield
+        records = model.records
+      end
+      fiber.resume
+      Fiber.new { model.all url_b, token: "token-b" }.resume
+      fiber.resume
+
+      expect(records.first.id).to eq "1"
+    end
+
+    it "explains that a thread has made no request" do
+      model.all url_a, token: "token-a"
+      message = Thread.new do
+        begin
+          model.records
+        rescue RuntimeError => error
+          error.message
+        end
+      end.value
+
+      expect(message).to match(/UsagePoint has no earlier request in this thread/)
+    end
+  end
+
+  it "work with a frozen configuration" do
+    client = client url_a, "token-a"
+    client.configuration.freeze
+
+    expect(client.usage_point.first.id).to eq "1"
+  end
+
+  it "work for a class that only includes Fetchable" do
+    own_class = Class.new do
+      include GreenButtonData::Fetchable
+      define_singleton_method(:name) { "UsagePoint" }
+      attr_reader :attributes
+      def initialize(attributes)
+        @attributes = attributes
+      end
+    end
+
+    expect(own_class.all(url_a).first.attributes[:id]).to eq "1"
+  end
+
+  it "do not take long for a time value with many digits" do
+    epoch = 10**200_000
+    Timeout.timeout(1) { 20.times { model.normalize_epoch epoch } }
+
+    expect([10**12 - 1, 10**12, 10**14 - 1, 10**14].map { |n| model.normalize_epoch n }).
+      to eq [10**12 - 1, 10**9, 10**11 - 1, 10**9]
+  end
+
+  it "do not put the token or SSL options in the URL if the keys are strings" do
+    # Rails gives options with string keys that can also be read as symbols
+    options = { "token" => "token-a", "ssl" => { "verify" => true } }
+    options.default_proc = ->(hash, key) { hash[key.to_s] if key.is_a? Symbol }
+    model.all url_a, options
+
+    expect(a_request(:get, url_a).
+      with(headers: { "Authorization" => "Bearer token-a" })).
+      to have_been_made.once
+  end
+
+  it "keep the port of a configured URL" do
+    configuration = GreenButtonData::Configuration.new
+
+    configuration.application_information_url = "https://a.example.com:8443/App/"
+    expect(configuration.application_information_url).
+      to eq "https://a.example.com:8443/App/"
+
+    configuration.authorization_url = "https://a.example.com/Authorization/"
+    expect(configuration.authorization_url).
+      to eq "https://a.example.com/Authorization/"
+    expect(configuration.base_url).to eq "https://a.example.com"
+  end
+end

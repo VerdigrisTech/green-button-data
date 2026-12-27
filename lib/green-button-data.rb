@@ -1,6 +1,7 @@
 require 'sax-machine'
 require 'faraday'
 
+require 'green-button-data/origin'
 require 'green-button-data/configuration'
 require 'green-button-data/core_extensions'
 require 'green-button-data/utilities'

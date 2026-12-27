@@ -18,8 +18,9 @@ module GreenButtonData
           attr_accessor "#{key}_url".to_sym
         end
 
-        # Define accessor methods from pluralized resource names
-        define_attr_accessors key
+        # Define accessor methods from pluralized resource names. The names come
+        # from the feed, so other names must not replace methods of this class.
+        define_attr_accessors key if resource_class? key
       end
     end # initialize
 
@@ -39,6 +40,24 @@ module GreenButtonData
       attributes.each do |key, value|
         self.instance_variable_set :"@#{key}", value
       end
+    end
+
+    # Stores where this entry came from. The links in it are followed only to
+    # the same origin and to the trusted origins. Credentials and parameters in
+    # the URL are left out, because an application can store or print the entry.
+    def remember_source(url, trusted_origins)
+      @_source = url.to_s.sub(/[?#].*/m, '').sub(/\A([^\/]*\/\/)[^\/]*@/, '\1')
+      @_trusted_origins = trusted_origins
+    end
+
+    def resource_class?(resource)
+      name = klazz_name(resource.to_s.camelize).split('::').last
+
+      return false unless name =~ /\A[A-Z]\w*\z/ &&
+                          GreenButtonData.const_defined?(name, false)
+
+      klazz = GreenButtonData.const_get name, false
+      klazz.is_a?(Class) && klazz < Entry
     end
 
     def define_attr_accessors(resource)
@@ -69,13 +88,12 @@ module GreenButtonData
 
     def get_or_fetch_collection(resource, options = {})
       klazz = class_from_name klazz_name(resource.to_s.camelize)
-      url = self.instance_variable_get "@#{resource}_url"
       collection = self.instance_variable_get "@#{resource.to_s.pluralize}"
 
       collection = if !options[:reload] && collection
         collection
       else
-        collection = klazz.all url, options
+        klazz.all(*related_request(klazz, resource, options))
       end
 
       self.instance_variable_set :"@#{resource.to_s.pluralize}", collection
@@ -85,7 +103,6 @@ module GreenButtonData
 
     def get_or_fetch_entry(id, resource, options = {})
       klazz = class_from_name klazz_name(resource.to_s.camelize)
-      url = self.instance_variable_get "@#{resource}_url"
       collection = self.instance_variable_get "@#{resource.to_s.pluralize}"
 
       # Try returning cached results first
@@ -96,7 +113,7 @@ module GreenButtonData
       instance = if !options[:reload] && instance
         instance
       else
-        klazz.find "#{url}/#{id}", options
+        klazz.find(*related_request(klazz, resource, options, id))
       end
 
       # Cache the result
@@ -106,6 +123,41 @@ module GreenButtonData
       self.instance_variable_set :"@#{resource.to_s.pluralize}", collection
 
       instance
+    end
+
+    # Returns the URL and the options for a request to a related resource
+    def related_request(klazz, resource, options, id = nil)
+      link = self.instance_variable_get "@#{resource}_url"
+
+      # Without a link in the feed, use the configured URL
+      url = link || configured_url(klazz, options)
+
+      # Without a source, the application created this entry and its URLs
+      if @_source
+        trusted = options[:trusted_origins] || @_trusted_origins ||
+                  GreenButtonData.configuration.trusted_origins
+        url = Origin.follow url, @_source, trusted
+
+        # A trusted origin can link back to the origin of this entry
+        trusted = [Origin.of(@_source), *trusted].uniq
+        options = options.merge trusted_origins: trusted
+      elsif id && link && link.to_s !~ /\A\w+:/
+        # The application can use a link that is relative to the configured URL
+        url = URI.join(configured_url(klazz, options), link.to_s).to_s
+        id = "#{id}/"
+      end
+
+      if id && link
+        url = Origin.below "#{url}/", "#{url}/#{id}"
+      elsif id
+        url = Origin.join_id(url, id).to_s
+      end
+
+      return url, options
+    end
+
+    def configured_url(klazz, options)
+      klazz.send :url_path_prefix, klazz.send(:url_options, options)
     end
   end # Entry
 end # GreenButtonData

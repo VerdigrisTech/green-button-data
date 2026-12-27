@@ -25,9 +25,12 @@ module GreenButtonData
     #
     # * +epoch+ - Amount of seconds/milliseconds/microseconds since 1970-01-01
     def normalize_epoch(epoch)
-      if epoch.num_digits >= 15
+      # Counting the digits of a very long number can take minutes
+      ticks = epoch.abs
+
+      if ticks >= 10**14 # 15 digits
         epoch / 100000
-      elsif epoch.num_digits >= 13
+      elsif ticks >= 10**12 # 13 digits
         epoch / 1000
       else
         epoch

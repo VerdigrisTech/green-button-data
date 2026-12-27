@@ -19,6 +19,9 @@ module GreenButtonData
       #                      the URLs in configuration.
       # * +options+ - Options hash
       def all(url = nil, options = nil)
+        # Forget the previous request, which can belong to another customer
+        request_state.clear
+
         if url.is_a?(Hash)
           # Assume it is an options Hash
           options = url
@@ -27,9 +30,9 @@ module GreenButtonData
 
         url ||= url_path_prefix url_options(options)
 
-        @url = url
-        @options = options
-        return populate_models(fetch(url, options))
+        request_state[:url] = url
+        request_state[:options] = options.dup
+        return populate_models(fetch(url, options), url, options)
       end
 
       ##
@@ -70,10 +73,10 @@ module GreenButtonData
         else
           path_prefix = url_path_prefix url_options(options)
 
-          URI.join(path_prefix, "#{id}/").to_s
+          Origin.join_id(path_prefix, id).to_s
         end
 
-        return populate_models(fetch(url, options)).first
+        return populate_models(fetch(url, options), url, options).first
       end
 
       def last(url = nil, options = nil)
@@ -111,30 +114,44 @@ module GreenButtonData
       end
 
       def feed
-        if !options[:reload] && @feed
-          @feed
+        if !reload? && request_state[:feed]
+          request_state[:feed]
         else
-          @feed = fetch url, options
+          request_state[:feed] = fetch url, options
         end
       end
 
       def records
-        if !options[:reload] && @records
-          @records
+        if !reload? && request_state[:records]
+          request_state[:records]
         else
-          @records = populate_models(feed)
+          request_state[:records] = populate_models(feed, url, options)
         end
       end
 
       def options
-        @options
+        request_state[:options]
       end
 
       def url
-        @url
+        request_state[:url]
       end
 
       private
+
+      # The last request of this class. Each thread and each fiber has its own,
+      # because they can work for different customers at the same time.
+      def request_state
+        states = (Thread.current[:green_button_data_requests] ||= {})
+        states[self] ||= {}
+      end
+
+      def reload?
+        url or raise "#{name} has no earlier request in this thread or fiber. " +
+                     "Call #{name}.all first"
+
+        options && options[:reload]
+      end
 
       # Sets the Authorization header and returns the credentials in it. Faraday
       # and Net::HTTP include the token in their messages for the errors that
@@ -178,7 +195,7 @@ module GreenButtonData
         # Matches numeric ID with thousands separator in commas used for
         # UsageSummary IDs for PG&E endpoints but also matches traditional
         # digits without comma separator
-        num_id = '(\d+,*\d*)+'
+        num_id = '(\d[\d,]*)'
 
         # Matches GUID as the resource ID used mainly by PG&E for
         # ApplicationInformation resource identifier
@@ -254,7 +271,7 @@ module GreenButtonData
         end
       end
 
-      def populate_models(feed)
+      def populate_models(feed, url, options)
         models = GreenButtonData::ModelCollection.new
 
         each_entry_content feed do |id, content, entry, usage_point_id|
@@ -263,7 +280,13 @@ module GreenButtonData
           attributes_hash[:usage_point_id] = usage_point_id
           attributes_hash[:links] = construct_links_hash entry
           attributes_hash[:related_urls] = construct_related_urls entry
-          models << self.new(attributes_hash)
+          model = self.new attributes_hash
+
+          if model.is_a? Entry
+            model.send :remember_source, url, options && options[:trusted_origins]
+          end
+
+          models << model
         end
 
         return models
@@ -271,6 +294,7 @@ module GreenButtonData
 
       def build_query_params(options)
         params = {}
+        not_sent = ['ssl', 'token', 'subscription_id', 'trusted_origins']
 
         options.each do |key, value|
           if key == :published_min || key == :published_max
@@ -279,7 +303,7 @@ module GreenButtonData
             end
           end
 
-          unless key == :ssl || key == :token || key == :subscription_id
+          unless not_sent.include? key.to_s
             params[key.to_s.dasherize] = value
           end
         end

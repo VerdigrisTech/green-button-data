@@ -15,13 +15,26 @@ module GreenButtonData
                   :retail_customer_path,
                   :bulk_path
 
+    ##
+    # Origins that links in a feed can lead to, in addition to the origin that
+    # the feed came from. For example: ["https://data.example.com"]
+    attr_reader :trusted_origins
+
+    def initialize
+      @trusted_origins = []
+    end
+
+    def trusted_origins=(origins)
+      @trusted_origins = Array(origins).each { |origin| Origin.of origin }
+    end
+
     def application_information_url(id = nil)
       return build_url @application_information_path, id
     end
 
     def application_information_url=(url)
       uri = URI.parse url
-      @base_url = "#{uri.scheme}://#{uri.host}"
+      @base_url = base_url_from uri
       @application_information_path = uri.path
     end
 
@@ -31,7 +44,7 @@ module GreenButtonData
 
     def authorization_url=(url)
       uri = URI.parse url
-      @base_url = "#{uri.scheme}://#{uri.host}"
+      @base_url = base_url_from uri
       @authorization_path = uri.path
     end
 
@@ -53,7 +66,7 @@ module GreenButtonData
         URI.join @base_url, @interval_block_path
       end
 
-      uri = URI.join uri, "#{interval_block_id}/" if interval_block_id
+      uri = Origin.join_id uri, interval_block_id if interval_block_id
 
       return uri.to_s
     end
@@ -78,7 +91,7 @@ module GreenButtonData
         URI.join @base_url, @meter_reading_path
       end
 
-      uri = URI.join uri, "#{meter_reading_id}/" if meter_reading_id
+      uri = Origin.join_id uri, meter_reading_id if meter_reading_id
 
       return uri.to_s
     end
@@ -103,7 +116,7 @@ module GreenButtonData
         URI.join @base_url, @usage_point_path
       end
 
-      uri = URI.join uri, "#{usage_point_id}/" if usage_point_id
+      uri = Origin.join_id uri, usage_point_id if usage_point_id
 
       return uri.to_s
     end
@@ -132,7 +145,8 @@ module GreenButtonData
 
       if retail_customer_id
         retail_customer_url = build_url(@retail_customer_path)
-        return "#{retail_customer_url}/#{retail_customer_id}"
+        return Origin.below "#{retail_customer_url}/",
+                            "#{retail_customer_url}/#{retail_customer_id}"
       else
         raise ArgumentError.new "Missing required arguments: subscription_id"
       end
@@ -144,7 +158,8 @@ module GreenButtonData
 
       if subscription_id && bulk_file_id
         bulk_url = build_url(@bulk_path)
-        return "#{bulk_url}/#{subscription_id}/#{bulk_file_id}"
+        subscription_url = Origin.below "#{bulk_url}/", "#{bulk_url}/#{subscription_id}"
+        return Origin.below "#{subscription_url}/", "#{subscription_url}/#{bulk_file_id}"
       else
         raise ArgumentError.new "Missing required arguments: subscription_id or bulk_file_id"
       end
@@ -152,9 +167,15 @@ module GreenButtonData
 
     private
 
+    def base_url_from(uri)
+      port = ":#{uri.port}" unless uri.port == uri.default_port
+
+      "#{uri.scheme}://#{uri.host}#{port}"
+    end
+
     def build_url(path, id = nil)
       uri = URI.join @base_url, path
-      uri = URI.join uri, "#{id}/" if id
+      uri = Origin.join_id uri, id if id
 
       return uri.to_s
     end

@@ -273,6 +273,34 @@ usage_point = GreenButtonData::UsagePoint.find "https://someotherapi.org/espi/Us
                                                token: access_token
 ```
 
+### Related Resources on Another Host
+
+A feed contains links to related resources. Methods such as `meter_readings`
+follow these links, and they send the token that you pass in. The gem follows a
+link only if it has the same scheme, host, and port as the request that returned
+the feed. Otherwise, the method raises an error and sends no request.
+
+If your Data Custodian serves related resources from another host, add that
+origin to the configuration of the client:
+
+```ruby
+client = GreenButtonData.connect base_url: "https://api.example.com" do |client|
+  client.configuration.trusted_origins = ["https://data.example.com"]
+end
+```
+
+If you use the resource classes instead of a client, set `trusted_origins` in the
+global configuration. The same rule applies to a link that your application sets
+on an entry from a feed, for example with `meter_reading_url=`.
+
+A resource ID also can't lead outside the URL of its resource, and it can't
+contain `?` or `#`. The `.find` method of a resource class is an exception,
+because it accepts a full URL in place of an ID. Before you pass a value from a
+user or a feed to `.find`, check that it isn't a URL.
+
+The `records` and `feed` methods of a resource class repeat the latest `.all`
+request of the same thread and fiber once, and they keep the result.
+
 ## Parsing
 
 Almost all of the functionality for parsing data is wrapped in the
