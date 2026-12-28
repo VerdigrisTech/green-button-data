@@ -24,8 +24,12 @@ module GreenButtonData
     end
 
     ##
-    # Appends the ID of a resource to +base+
+    # Appends the ID of a resource to +base+, which can come from a configured
+    # path without a slash at the end
     def self.join_id(base, id)
+      base = URI.parse base.to_s
+      base.path += '/' unless base.path.end_with? '/'
+
       below base, URI.join(base, "#{id}/")
     end
 
@@ -85,13 +89,15 @@ module GreenButtonData
 
     ##
     # Returns the absolute URL of a +link+ from the feed at +source+. Raises an
-    # error if the link leads to an origin that is not in +trusted+.
-    def self.follow(link, source, trusted)
+    # error if the link leads to an origin that is not in +trusted+. If the feed
+    # has no link, +configured+ is true and +link+ is the configured URL.
+    def self.follow(link, source, trusted, configured: false)
       url = URI.join(source.to_s, link).to_s
 
       unless [source, *trusted].any? { |allowed| of(allowed) == of(url) }
-        raise "The feed from #{of source} links to #{of url}. To allow this " +
-              "link, add its origin to trusted_origins in the configuration"
+        leads = configured ? 'has no link, and the configured URL leads' : 'links'
+        raise "The feed from #{of source} #{leads} to #{of url}. To allow this, " +
+              "add that origin to trusted_origins in the configuration"
       end
 
       url

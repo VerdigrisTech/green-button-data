@@ -146,6 +146,31 @@ describe "links and IDs from a feed" do
       expect(entry.class_url).to eq "#{base_url}/class"
     end
 
+    it "do not replace the methods that find a configured URL" do
+      GreenButtonData.configure do |config|
+        config.base_url = "#{base_url}/"
+        config.meter_reading_path = "MeterReading/"
+      end
+      usage_point = usage_point_with "#{base_url}/configured", "#{base_url}/MeterReading"
+      usage_point.meter_reading_url = nil
+      usage_point.meter_readings token: token
+
+      expect(a_request(:get, "#{base_url}/MeterReading/")).to have_been_made.once
+    end
+
+    it "are not named in the error if the URL comes from the configuration" do
+      GreenButtonData.configure do |config|
+        config.base_url = "#{other_url}/"
+        config.meter_reading_path = "MeterReading/"
+      end
+      usage_point = usage_point_with "#{base_url}/MeterReading"
+      usage_point.meter_reading_url = nil
+
+      expect { usage_point.meter_readings token: token }.to raise_error RuntimeError,
+        /has no link, and the configured URL leads to .*other.*trusted_origins/
+      expect(a_request(:get, /MeterReading/)).not_to have_been_made
+    end
+
     it "do not change which summaries another usage point fetches" do
       usage_point_with "#{base_url}/UsagePoint/1/ElectricPowerUsageSummary"
       usage_point_with("#{base_url}/UsagePoint/1/UsageSummary").
@@ -219,6 +244,39 @@ describe "links and IDs from a feed" do
       usage_point = usage_point_with "#{base_url}/MeterReading"
       usage_point.meter_reading_url = nil
       expect { usage_point.meter_readings "../Subscription/6", token: token }.
+        to raise_error ArgumentError, /resource ID/
+      expect(a_request(:any, /6/)).not_to have_been_made
+    end
+
+    it "are checked if a configured path has no slash at the end" do
+      GreenButtonData.configuration = configuration = client.configuration
+      kinds = [:application_information, :authorization, :interval_block,
+               :local_time_parameters, :meter_reading, :reading_type, :subscription,
+               :usage_point]
+      kinds.each { |kind| configuration.send "#{kind}_path=", "espi/#{kind}" }
+      configuration.usage_point_path = "UsagePoint"
+
+      kinds.each do |kind|
+        by_kind = [:interval_block, :meter_reading, :usage_point].include? kind
+        url = ->(id) { configuration.send "#{kind}_url", by_kind ? { "#{kind}_id": id } : id }
+
+        expect(url.call(1)).to eq "#{url.call(nil)}/1/"
+        ["/Subscription/6/UsagePoint/1", "../Subscription/6", "/espi/x/1",
+         "#{base_url}/Subscription/6/UsagePoint/1"].each do |id|
+          expect { url.call id }.to raise_error ArgumentError, /resource ID/
+        end
+      end
+
+      ids = { subscription_id: 5, usage_point_id: 1 }
+      expect(configuration.usage_point_url ids).
+        to eq "#{base_url}/espi/subscription/5/UsagePoint/1/"
+      expect { model.find "/Subscription/6/UsagePoint/1", token: token }.
+        to raise_error ArgumentError, /resource ID/
+      expect { client.usage_point "/Subscription/6/UsagePoint/1" }.
+        to raise_error ArgumentError, /resource ID/
+      usage_point = usage_point_with "#{base_url}/espi/meter_reading"
+      usage_point.meter_reading_url = nil
+      expect { usage_point.meter_readings "/Subscription/6/x", token: token }.
         to raise_error ArgumentError, /resource ID/
       expect(a_request(:any, /6/)).not_to have_been_made
     end
@@ -304,6 +362,24 @@ describe "links and IDs from a feed" do
     entry = model.all("https://user:secret@api.example.com/UsagePoint?key=secret").first
 
     expect(entry.inspect).not_to include "secret"
+  end
+
+  it "do not add credentials of a trusted origin to the entry" do
+    stub_request(:get, /example\.com/).to_return status: 200, body: feed_with
+    trusted = "https://user:secret@other.example.com/?key=secret"
+    entry = model.all("#{base_url}/UsagePoint", trusted_origins: [trusted]).first
+    expect(entry.inspect).not_to include "secret"
+
+    client.configuration.trusted_origins = [trusted]
+    expect(client.usage_point.first.inspect).not_to include "secret"
+  end
+
+  it "can be used with an old summary URL that the application sets" do
+    script = 'require "logger"; require "green-button-data"; ' +
+             'print GreenButtonData::UsagePoint.new(electric_power_usage_summary_url: "x").usage_summary_url'
+
+    # In a new process, because an earlier feed can define the method
+    expect(IO.popen([RbConfig.ruby, "-W0", "-Ilib", "-e", script], &:read)).to eq "x"
   end
 
   it "do not call a class that is not a resource" do

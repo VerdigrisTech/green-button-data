@@ -44,10 +44,11 @@ module GreenButtonData
 
     # Stores where this entry came from. The links in it are followed only to
     # the same origin and to the trusted origins. Credentials and parameters in
-    # the URL are left out, because an application can store or print the entry.
+    # the URLs are left out, because an application can store or print the entry.
     def remember_source(url, trusted_origins)
       @_source = url.to_s.sub(/[?#].*/m, '').sub(/\A([^\/]*\/\/)[^\/]*@/, '\1')
-      @_trusted_origins = trusted_origins
+      @_trusted_origins = trusted_origins &&
+                          Array(trusted_origins).map { |origin| Origin.of origin }
     end
 
     def resource_class?(resource)
@@ -130,20 +131,20 @@ module GreenButtonData
       link = self.instance_variable_get "@#{resource}_url"
 
       # Without a link in the feed, use the configured URL
-      url = link || configured_url(klazz, options)
+      url = link || url_from_configuration(klazz, options)
 
       # Without a source, the application created this entry and its URLs
       if @_source
         trusted = options[:trusted_origins] || @_trusted_origins ||
                   GreenButtonData.configuration.trusted_origins
-        url = Origin.follow url, @_source, trusted
+        url = Origin.follow url, @_source, trusted, configured: !link
 
         # A trusted origin can link back to the origin of this entry
         trusted = [Origin.of(@_source), *trusted].uniq
         options = options.merge trusted_origins: trusted
       elsif id && link && link.to_s !~ /\A\w+:/
         # The application can use a link that is relative to the configured URL
-        url = URI.join(configured_url(klazz, options), link.to_s).to_s
+        url = URI.join(url_from_configuration(klazz, options), link.to_s).to_s
         id = "#{id}/"
       end
 
@@ -156,7 +157,8 @@ module GreenButtonData
       return url, options
     end
 
-    def configured_url(klazz, options)
+    # The name doesn't end in "_url", because a link in a feed can define such names
+    def url_from_configuration(klazz, options)
       klazz.send :url_path_prefix, klazz.send(:url_options, options)
     end
   end # Entry
