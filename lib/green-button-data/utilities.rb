@@ -25,9 +25,12 @@ module GreenButtonData
     #
     # * +epoch+ - Amount of seconds/milliseconds/microseconds since 1970-01-01
     def normalize_epoch(epoch)
-      if epoch.num_digits >= 15
+      # Counting the digits of a very long number can take minutes
+      ticks = epoch.abs
+
+      if ticks >= 10**14 # 15 digits
         epoch / 100000
-      elsif epoch.num_digits >= 13
+      elsif ticks >= 10**12 # 13 digits
         epoch / 1000
       else
         epoch
@@ -142,6 +145,33 @@ module GreenButtonData
     def class_from_name(class_name)
       class_name or raise ArgumentError.new "Class name is required"
       class_name.split('::').inject(Object) { |obj, cls| obj.const_get cls }
+    end
+
+    private
+
+    # Copies the options of a request, because the caller can change its own
+    # token and SSL options later. A callable token is called only here.
+    def copy_options(options)
+      copy = options.dup
+      token = copy && copy[:token]
+      ssl = copy && copy[:ssl]
+
+      copy[:token] = (token.respond_to?(:call) ? token.call.to_s : token).dup if token
+      copy[:ssl] = ssl.dup if ssl
+      copy
+    end
+
+    # Different credentials can belong to different customers. Certificates and
+    # keys are compared by their content, because each call can load them again.
+    def credentials_in(options)
+      return [nil, nil] unless options
+
+      ssl = options[:ssl]
+      ssl = ssl.map { |key, value|
+        [key, value.respond_to?(:to_der) ? value.to_der : value]
+      }.to_h if ssl.is_a? Hash
+
+      [options[:token], ssl]
     end
   end
 end
