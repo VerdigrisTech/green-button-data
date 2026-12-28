@@ -31,8 +31,9 @@ module GreenButtonData
         url ||= url_path_prefix url_options(options)
 
         # Keep copies, because the caller can change its own objects later
+        options = copy_options options
         request_state[:url] = url.to_s.dup
-        request_state[:options] = options = copy_options(options)
+        request_state[:options] = options
 
         return populate_models(fetch(url, options), url, options)
       end
@@ -69,11 +70,15 @@ module GreenButtonData
       # ReadingType.find(1, token: "12345678-1024-2048-abcdef001234") # use global config
       # ReadingType.find("https://services.greenbuttondata.org/DataCustodian/espi/1_1/resource/ReadingType/1", token: "12345678-1024-2048-abcdef001234") # override global config and use specific url
       def find(id = nil, options = nil)
+        # Forget the previous request, which can belong to another customer,
+        # unless this one uses the same credentials
+        previous = request_state.dup
+        request_state.clear
         options = copy_options options
 
-        # Forget the previous request if it can belong to another customer
-        previous = credentials_in request_state[:options]
-        request_state.clear if previous != credentials_in(options)
+        if credentials_in(previous[:options]) == credentials_in(options)
+          request_state.replace previous
+        end
 
         # If +id+ argument is a URL, set the url
         url = if id =~ /\A#{URI::regexp}\z/

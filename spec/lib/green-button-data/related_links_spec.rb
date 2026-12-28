@@ -150,6 +150,60 @@ describe "links and IDs from a feed" do
       expect(usage_point.meter_readings(token: "token-a")).to equal readings
     end
 
+    it "are fetched again with the reload option" do
+      usage_point = usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
+      readings = usage_point.meter_readings token: token
+
+      expect(usage_point.meter_readings(token: token, reload: true)).
+        not_to equal readings
+    end
+
+    it "are fetched again if they were fetched without credentials" do
+      usage_point = usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
+      readings = usage_point.meter_readings
+
+      expect(usage_point.meter_readings).to equal readings
+      expect(usage_point.meter_readings(token: token)).not_to equal readings
+    end
+
+    it "stay separate for copies of an entry" do
+      usage_point = usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
+      readings = usage_point.meter_readings token: "token-a"
+      copy = usage_point.dup
+      other_readings = copy.meter_readings token: "token-b"
+
+      expect(usage_point.meter_readings(token: "token-a")).to equal readings
+      expect(copy.meter_readings(token: "token-b")).to equal other_readings
+      expect(usage_point.meter_readings(token: "token-b")).not_to equal readings
+    end
+
+    it "stay with their credentials if another thread fetches at the same time" do
+      usage_point = usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
+      names = %w(token-a token-b)
+      allow(GreenButtonData::MeterReading).to receive(:all) do |_, options|
+        Thread.pass
+        GreenButtonData::ModelCollection.new << options[:token]
+      end
+
+      wrong = names.map { |name|
+        Thread.new do
+          2_000.times.count do
+            usage_point.meter_readings(token: name).to_a != [name]
+          end
+        end
+      }.map(&:value)
+
+      expect(wrong).to eq [0, 0]
+    end
+
+    it "can be set by the application" do
+      readings = GreenButtonData::ModelCollection.new
+      usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
+      usage_point = model.new(meter_readings: readings)
+
+      expect(usage_point.meter_readings(token: token)).to equal readings
+    end
+
     it "do not mix resources that were fetched with different credentials" do
       usage_point = usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
       first = usage_point.meter_readings token: "token-a"

@@ -92,13 +92,10 @@ module GreenButtonData
       options = copy_options options
       collection = kept_collection resource, options
 
-      collection = if !options[:reload] && collection
-        collection
-      else
-        klazz.all(*related_request(klazz, resource, options))
+      if options[:reload] || !collection
+        collection = klazz.all(*related_request(klazz, resource, options))
+        keep_collection resource, options, collection
       end
-
-      keep_collection resource, options, collection
 
       return collection
     end
@@ -120,10 +117,11 @@ module GreenButtonData
       end
 
       # Cache the result
-      collection ||= ModelCollection.new
-      collection << instance if cache_miss
-
-      keep_collection resource, options, collection
+      if cache_miss
+        collection ||= ModelCollection.new
+        collection << instance
+        keep_collection resource, options, collection
+      end
 
       instance
     end
@@ -131,21 +129,23 @@ module GreenButtonData
     # Returns the resources that were fetched before, but not to a caller with
     # other credentials. A caller without credentials gets what the entry keeps.
     def kept_collection(resource, options)
-      given = credentials_in options
-      kept = (@_credentials ||= {})[resource.to_s]
+      kept = (@_kept || {})[resource.to_s]
+      # The application can set resources when it creates the entry
+      return self.instance_variable_get "@#{resource.to_s.pluralize}" unless kept
 
-      if given.none? || kept.nil? || kept == given.hash
-        self.instance_variable_get "@#{resource.to_s.pluralize}"
-      end
+      credentials, collection = kept
+      given = credentials_in options
+      collection if given.none? || credentials == given.hash
     end
 
-    # Stores only a number for the credentials, because an application can store
-    # or print the entry
+    # Keeps the credentials and the resources as one object that doesn't change,
+    # because threads and copies of the entry can share it. The credentials are
+    # only a number, because an application can store or print the entry.
     def keep_collection(resource, options, collection)
       given = credentials_in options
-      @_credentials[resource.to_s] = given.hash if given.any?
+      kept = [given.any? ? given.hash : nil, collection].freeze
 
-      self.instance_variable_set :"@#{resource.to_s.pluralize}", collection
+      @_kept = (@_kept || {}).merge(resource.to_s => kept)
     end
 
     # Returns the URL and the options for a request to a related resource

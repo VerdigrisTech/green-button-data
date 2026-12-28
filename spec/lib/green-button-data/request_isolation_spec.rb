@@ -141,11 +141,45 @@ describe "requests for different customers" do
       end
     end
 
-    it "stays after a search with the same token" do
-      model.all url_a, token: "token-a"
-      model.find "#{url_a}1", token: "token-a"
+    it "stays after a search with the same credentials" do
+      key = OpenSSL::PKey::RSA.new(1024).to_der
+      options = -> { { token: "token-a", ssl: { client_key: OpenSSL::PKey::RSA.new(key) } } }
+      model.all url_a, options.call
+      model.find "#{url_a}1", options.call
 
       expect(model.records.first.id).to eq "1"
+    end
+
+    it "is forgotten if a callable token of the next request fails" do
+      failing = -> { raise "no token" }
+
+      [:all, :find].each do |method|
+        model.all url_a, token: "token-a"
+        expect { model.public_send method, url_b, token: failing }.
+          to raise_error("no token")
+        expect { model.records }.to raise_error(/has no earlier request/)
+      end
+    end
+
+    it "calls a callable token once and uses its result as text" do
+      { nil => /\ABearer *\z/, 1234 => "Bearer 1234" }.each do |first, header|
+        results = [first, "token-b", "token-c"]
+        model.all url_a, token: -> { results.shift }
+        model.records
+
+        expect(results).to eq ["token-b", "token-c"]
+        expect(a_request(:get, url_a).with(headers: { "Authorization" => header })).
+          to have_been_made.twice
+      end
+    end
+
+    it "is repeated once, or each time with the reload option" do
+      model.all url_a, token: "token-a"
+      expect(model.records).to equal model.records
+      expect(a_request(:get, url_a)).to have_been_made.twice
+
+      model.all url_a, token: "token-a", reload: true
+      expect(model.records).not_to equal model.records
     end
 
     it "is separate for each thread" do

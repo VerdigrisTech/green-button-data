@@ -153,17 +153,25 @@ module GreenButtonData
     # token and SSL options later. A callable token is called only here.
     def copy_options(options)
       copy = options.dup
-      token, ssl = credentials_in copy
-      token = token.call if token.respond_to? :call
+      token = copy && copy[:token]
+      ssl = copy && copy[:ssl]
 
-      copy[:token] = token.dup if token
+      copy[:token] = token.respond_to?(:call) ? token.call.to_s : token.dup if token
       copy[:ssl] = ssl.dup if ssl
       copy
     end
 
-    # Different credentials can belong to different customers
+    # Different credentials can belong to different customers. Certificates and
+    # keys are compared by their content, because each call can load them again.
     def credentials_in(options)
-      options ? [options[:token], options[:ssl]] : [nil, nil]
+      return [nil, nil] unless options
+
+      ssl = options[:ssl]
+      ssl = ssl.map { |key, value|
+        [key, value.respond_to?(:to_der) ? value.to_der : value]
+      } if ssl.is_a? Hash
+
+      [options[:token], ssl]
     end
   end
 end
