@@ -90,6 +90,35 @@ describe "requests for different customers" do
         not_to have_been_made
     end
 
+    it "does not use a URL or a token that the caller changed later" do
+      url = url_a.dup
+      token = "token-a".dup
+      model.all url, token: token
+      url.replace url_b
+      token.replace "token-b"
+
+      expect(model.records.first.id).to eq "1"
+      expect(a_request(:get, url_a).
+        with(headers: { "Authorization" => "Bearer token-a" })).
+        to have_been_made.twice
+      expect(a_request(:get, url_b)).not_to have_been_made
+    end
+
+    it "is forgotten after a search with another token" do
+      model.all url_a, token: "token-a"
+      model.find "#{url_b}2", token: "token-b"
+
+      expect { model.records }.to raise_error(/a later .find used another token/)
+      expect { model.feed }.to raise_error(/a later .find used another token/)
+    end
+
+    it "stays after a search with the same token" do
+      model.all url_a, token: "token-a"
+      model.find "#{url_a}1", token: "token-a"
+
+      expect(model.records.first.id).to eq "1"
+    end
+
     it "is separate for each thread" do
       model.all url_a, token: "token-a"
       Thread.new { model.all url_b, token: "token-b" }.join

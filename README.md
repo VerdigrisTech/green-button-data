@@ -303,7 +303,9 @@ because it accepts a full URL in place of an ID. Before you pass a value from a
 user or a feed to `.find`, check that it isn't a URL.
 
 The `records` and `feed` methods of a resource class repeat the latest `.all`
-request of the same thread and fiber once, and they keep the result.
+request of the same thread and fiber once, and they keep the result. They forget
+it when `.find` is called with another token. If one thread works for several
+customers, call `.all` for each customer before you use these methods.
 
 ## Parsing
 
