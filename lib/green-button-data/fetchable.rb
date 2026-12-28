@@ -30,10 +30,10 @@ module GreenButtonData
 
         url ||= url_path_prefix url_options(options)
 
-        # Keep copies, because the caller can change its own objects later
+        # Keep copies, because the caller can change its own objects later.
+        # Replace everything, because a callable token can make its own request.
         options = copy_options options
-        request_state[:url] = url.to_s.dup
-        request_state[:options] = options
+        request_state.replace url: url.to_s.dup, options: options
 
         return populate_models(fetch(url, options), url, options)
       end
@@ -76,9 +76,8 @@ module GreenButtonData
         request_state.clear
         options = copy_options options
 
-        if credentials_in(previous[:options]) == credentials_in(options)
-          request_state.replace previous
-        end
+        same = credentials_in(previous[:options]) == credentials_in(options)
+        request_state.replace(same ? previous : {})
 
         # If +id+ argument is a URL, set the url
         url = if id =~ /\A#{URI::regexp}\z/

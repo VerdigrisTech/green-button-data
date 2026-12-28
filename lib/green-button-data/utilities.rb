@@ -156,7 +156,7 @@ module GreenButtonData
       token = copy && copy[:token]
       ssl = copy && copy[:ssl]
 
-      copy[:token] = token.respond_to?(:call) ? token.call.to_s : token.dup if token
+      copy[:token] = (token.respond_to?(:call) ? token.call.to_s : token).dup if token
       copy[:ssl] = ssl.dup if ssl
       copy
     end
@@ -169,7 +169,7 @@ module GreenButtonData
       ssl = options[:ssl]
       ssl = ssl.map { |key, value|
         [key, value.respond_to?(:to_der) ? value.to_der : value]
-      } if ssl.is_a? Hash
+      }.to_h if ssl.is_a? Hash
 
       [options[:token], ssl]
     end

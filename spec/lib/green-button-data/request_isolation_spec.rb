@@ -173,6 +173,53 @@ describe "requests for different customers" do
       end
     end
 
+    it "does not use the text of a callable token that changed later" do
+      token = "token-a".dup
+      url = "https://a.example.com/MeterReading"
+      usage_point = model.new(related_urls: { meter_reading: url })
+      stub_request(:get, url).to_return do
+        token.replace "token-b"
+        { status: 200, body: feed(url_a, 1) }
+      end
+      usage_point.meter_readings token: -> { token }
+      usage_point.meter_readings token: "token-b"
+
+      token.replace "token-a"
+      model.all url_a, token: -> { token }
+      token.replace "token-b"
+      model.records
+
+      { url => 1, url_a => 2 }.each do |requested, times|
+        expect(a_request(:get, requested).
+          with(headers: { "Authorization" => "Bearer token-a" })).
+          to have_been_made.times(times)
+      end
+      expect(a_request(:get, url).
+        with(headers: { "Authorization" => "Bearer token-b" })).
+        to have_been_made.once
+    end
+
+    it "stays after a search with the same SSL options in another order" do
+      model.all url_a, ssl: { verify: true, verify_depth: 5 }
+      model.find "#{url_a}1", ssl: { verify_depth: 5, verify: true }
+
+      expect(model.records.first.id).to eq "1"
+    end
+
+    it "is not the request that a callable token made for itself" do
+      callable = lambda do
+        model.all url_a, token: "token-a"
+        model.records
+        "token-b"
+      end
+
+      model.all url_b, token: callable
+      expect(model.records.first.id).to eq "2"
+
+      model.find "#{url_b}2", token: callable
+      expect { model.records }.to raise_error(/has no earlier request/)
+    end
+
     it "is repeated once, or each time with the reload option" do
       model.all url_a, token: "token-a"
       expect(model.records).to equal model.records
