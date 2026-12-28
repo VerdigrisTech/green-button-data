@@ -104,12 +104,41 @@ describe "requests for different customers" do
       expect(a_request(:get, url_b)).not_to have_been_made
     end
 
-    it "is forgotten after a search with another token" do
-      model.all url_a, token: "token-a"
-      model.find "#{url_b}2", token: "token-b"
+    it "does not use a URI, SSL options, or a callable token that changed later" do
+      uri = URI(url_a)
+      ssl = { verify: true }
+      current = "token-a"
+      model.all uri, token: -> { current }, ssl: ssl
+      uri.host.replace "b.example.com"
+      ssl[:verify] = false
+      current = "token-b"
 
-      expect { model.records }.to raise_error(/a later .find used another token/)
-      expect { model.feed }.to raise_error(/a later .find used another token/)
+      expect(model.records.first.id).to eq "1"
+      expect(model.options[:ssl]).to eq(verify: true)
+      expect(a_request(:get, url_a).
+        with(headers: { "Authorization" => "Bearer token-a" })).
+        to have_been_made.twice
+    end
+
+    it "is forgotten after a search with other credentials" do
+      message = /a later .find used other credentials/
+      current = nil
+      callable = -> { current }
+
+      [
+        [{ token: "token-a" }, { token: "token-b" }],
+        [{ token: "token-a" }, {}],
+        [{ ssl: { verify: true } }, { ssl: { verify: false } }],
+        [{ token: callable }, { token: callable }]
+      ].each do |first, second|
+        current = "token-a"
+        model.all url_a, first
+        current = "token-b"
+        model.find "#{url_b}2", second
+
+        expect { model.records }.to raise_error(message)
+        expect { model.feed }.to raise_error(message)
+      end
     end
 
     it "stays after a search with the same token" do

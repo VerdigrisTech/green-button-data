@@ -133,6 +133,35 @@ describe "links and IDs from a feed" do
         to have_been_made.once
     end
 
+    it "are fetched again for a caller with other credentials" do
+      link = "#{base_url}/UsagePoint/1/MeterReading"
+      usage_point = usage_point_with link
+      readings = usage_point.meter_readings token: "token-a"
+
+      expect(usage_point.meter_readings(token: "token-a")).to equal readings
+      expect(usage_point.meter_readings).to equal readings
+      expect(usage_point.inspect).not_to include "token-a"
+      stub_request(:get, /MeterReading/).to_return status: 401
+
+      [{ token: "token-b" }, { ssl: { verify: false } }].each do |options|
+        expect { usage_point.meter_readings options }.to raise_error(/Unauthorized/)
+        expect { usage_point.meter_readings 1, options }.to raise_error(/Unauthorized/)
+      end
+      expect(usage_point.meter_readings(token: "token-a")).to equal readings
+    end
+
+    it "do not mix resources that were fetched with different credentials" do
+      usage_point = usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
+      first = usage_point.meter_readings token: "token-a"
+      usage_point.meter_readings 7, token: "token-b"
+
+      expect(usage_point.meter_readings(token: "token-b")).not_to equal first
+      expect(usage_point.meter_readings(token: "token-a")).not_to equal first
+      expect(a_request(:get, "#{base_url}/UsagePoint/1/MeterReading").
+        with(headers: { "Authorization" => "Bearer token-a" })).
+        to have_been_made.twice
+    end
+
     it "do not replace methods of the class" do
       klass = Class.new GreenButtonData::Entry
       entry = klass.new related_urls: {

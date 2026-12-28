@@ -89,7 +89,8 @@ module GreenButtonData
 
     def get_or_fetch_collection(resource, options = {})
       klazz = class_from_name klazz_name(resource.to_s.camelize)
-      collection = self.instance_variable_get "@#{resource.to_s.pluralize}"
+      options = copy_options options
+      collection = kept_collection resource, options
 
       collection = if !options[:reload] && collection
         collection
@@ -97,14 +98,15 @@ module GreenButtonData
         klazz.all(*related_request(klazz, resource, options))
       end
 
-      self.instance_variable_set :"@#{resource.to_s.pluralize}", collection
+      keep_collection resource, options, collection
 
       return collection
     end
 
     def get_or_fetch_entry(id, resource, options = {})
       klazz = class_from_name klazz_name(resource.to_s.camelize)
-      collection = self.instance_variable_get "@#{resource.to_s.pluralize}"
+      options = copy_options options
+      collection = kept_collection resource, options
 
       # Try returning cached results first
       collection and instance = collection.find_by_id(id)
@@ -121,9 +123,29 @@ module GreenButtonData
       collection ||= ModelCollection.new
       collection << instance if cache_miss
 
-      self.instance_variable_set :"@#{resource.to_s.pluralize}", collection
+      keep_collection resource, options, collection
 
       instance
+    end
+
+    # Returns the resources that were fetched before, but not to a caller with
+    # other credentials. A caller without credentials gets what the entry keeps.
+    def kept_collection(resource, options)
+      given = credentials_in options
+      kept = (@_credentials ||= {})[resource.to_s]
+
+      if given.none? || kept.nil? || kept == given.hash
+        self.instance_variable_get "@#{resource.to_s.pluralize}"
+      end
+    end
+
+    # Stores only a number for the credentials, because an application can store
+    # or print the entry
+    def keep_collection(resource, options, collection)
+      given = credentials_in options
+      @_credentials[resource.to_s] = given.hash if given.any?
+
+      self.instance_variable_set :"@#{resource.to_s.pluralize}", collection
     end
 
     # Returns the URL and the options for a request to a related resource

@@ -30,11 +30,9 @@ module GreenButtonData
 
         url ||= url_path_prefix url_options(options)
 
-        # Keep copies, because the caller can change its URL and token later
-        request_state[:url] = url.dup
-        request_state[:options] = options.dup
-        token = options && options[:token]
-        request_state[:options][:token] = token.dup if token.is_a? String
+        # Keep copies, because the caller can change its own objects later
+        request_state[:url] = url.to_s.dup
+        request_state[:options] = options = copy_options(options)
 
         return populate_models(fetch(url, options), url, options)
       end
@@ -71,9 +69,11 @@ module GreenButtonData
       # ReadingType.find(1, token: "12345678-1024-2048-abcdef001234") # use global config
       # ReadingType.find("https://services.greenbuttondata.org/DataCustodian/espi/1_1/resource/ReadingType/1", token: "12345678-1024-2048-abcdef001234") # override global config and use specific url
       def find(id = nil, options = nil)
-        # Forget the previous request if it belongs to another customer
-        previous = request_state[:options] || {}
-        request_state.clear if previous[:token] != (options || {})[:token]
+        options = copy_options options
+
+        # Forget the previous request if it can belong to another customer
+        previous = credentials_in request_state[:options]
+        request_state.clear if previous != credentials_in(options)
 
         # If +id+ argument is a URL, set the url
         url = if id =~ /\A#{URI::regexp}\z/
@@ -156,7 +156,7 @@ module GreenButtonData
 
       def reload?
         url or raise "#{name} has no earlier request in this thread or fiber, " +
-                     "or a later .find used another token. Call #{name}.all first"
+                     "or a later .find used other credentials. Call #{name}.all first"
 
         options && options[:reload]
       end

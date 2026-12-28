@@ -146,5 +146,24 @@ module GreenButtonData
       class_name or raise ArgumentError.new "Class name is required"
       class_name.split('::').inject(Object) { |obj, cls| obj.const_get cls }
     end
+
+    private
+
+    # Copies the options of a request, because the caller can change its own
+    # token and SSL options later. A callable token is called only here.
+    def copy_options(options)
+      copy = options.dup
+      token, ssl = credentials_in copy
+      token = token.call if token.respond_to? :call
+
+      copy[:token] = token.dup if token
+      copy[:ssl] = ssl.dup if ssl
+      copy
+    end
+
+    # Different credentials can belong to different customers
+    def credentials_in(options)
+      options ? [options[:token], options[:ssl]] : [nil, nil]
+    end
   end
 end
