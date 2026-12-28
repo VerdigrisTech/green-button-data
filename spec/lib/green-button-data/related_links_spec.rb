@@ -204,6 +204,18 @@ describe "links and IDs from a feed" do
       expect(usage_point.meter_readings(token: token)).to equal readings
     end
 
+    it "do not change a collection that the application set" do
+      readings = GreenButtonData::ModelCollection.new
+      url = "#{base_url}/UsagePoint/1/MeterReading"
+      usage_point_with url
+      usage_point = model.new(meter_readings: readings, related_urls: { meter_reading: url })
+      copy = usage_point.dup
+      reading = usage_point.meter_readings 7, token: "token-a"
+
+      expect(usage_point.meter_readings(token: "token-a").to_a).to eq [reading]
+      expect(copy.meter_readings(token: "token-b").to_a).to eq []
+    end
+
     it "do not mix resources that were fetched with different credentials" do
       usage_point = usage_point_with "#{base_url}/UsagePoint/1/MeterReading"
       first = usage_point.meter_readings token: "token-a"
@@ -329,6 +341,23 @@ describe "links and IDs from a feed" do
       expect { usage_point.meter_readings "../Subscription/6", token: token }.
         to raise_error ArgumentError, /resource ID/
       expect(a_request(:any, /6/)).not_to have_been_made
+    end
+
+    it "replace the subscription ID in the URL of a retail customer" do
+      GreenButtonData.configuration = configuration = client.configuration
+      configuration.retail_customer_path = "Batch/RetailCustomer"
+      url = "#{base_url}/Batch/RetailCustomer"
+      stub_request(:get, /RetailCustomer/).to_return status: 200, body: "<feed/>"
+      customer = GreenButtonData::RetailCustomer
+
+      ["5", "7"].each do |id|
+        customer.find id, subscription_id: 5, token: token
+        expect(a_request(:get, "#{url}/#{id}/")).to have_been_made.once
+      end
+      ["../Bulk", "/Subscription/6", "5/../../Bulk"].each do |id|
+        expect { customer.find id, subscription_id: 5, token: token }.
+          to raise_error ArgumentError, /resource ID/
+      end
     end
 
     it "are checked if a configured path has no slash at the end" do

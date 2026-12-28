@@ -216,6 +216,7 @@ describe "requests for different customers" do
       model.all url_b, token: callable
       expect(model.records.first.id).to eq "2"
 
+      model.all url_a, token: "token-c"
       model.find "#{url_b}2", token: callable
       expect { model.records }.to raise_error(/has no earlier request/)
     end

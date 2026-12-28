@@ -118,8 +118,9 @@ module GreenButtonData
 
       # Cache the result
       if cache_miss
-        collection ||= ModelCollection.new
-        collection << instance
+        # A new collection, because copies of the entry can share the old one
+        collection = [*collection, instance].
+          each_with_object(ModelCollection.new) { |model, copy| copy << model }
         keep_collection resource, options, collection
       end
 

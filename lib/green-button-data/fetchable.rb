@@ -84,6 +84,8 @@ module GreenButtonData
           id
         else
           path_prefix = url_path_prefix url_options(options)
+          # This URL already ends with an ID, which the ID to find replaces
+          path_prefix = path_prefix[/.*\//] if class_name == 'RetailCustomer'
 
           Origin.join_id(path_prefix, id).to_s
         end
